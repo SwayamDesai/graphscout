@@ -1,0 +1,8 @@
+# Arm 1 — naive vector RAG: retrieve once, answer once. The floor everything is measured against.
+extends: configs/base.yaml
+arm: baseline
+retrieval:
+  pipeline: [dense]
+  k: 8
+answer:
+  single_shot: true

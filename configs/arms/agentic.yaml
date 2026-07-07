@@ -1,0 +1,10 @@
+# Arm 3 — full agentic loop: decompose -> route across tools -> iterate -> verify grounding.
+extends: configs/base.yaml
+arm: agentic
+agent:
+  tools: [vector_search, graph_neighbors, graph_path, community_summary, finish]
+  max_iterations: 8
+  require_grounding_check: true
+  # Context parity with arms 1-2 is enforced on the FINAL answer context,
+  # not on intermediate exploration (which is the agent's whole advantage).
+  final_context_k: 8

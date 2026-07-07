@@ -1,0 +1,38 @@
+# Optional self-hosted Langfuse (observability). Start alongside the main stack:
+#   docker compose -f docker-compose.yml -f docker-compose.langfuse.yml up -d
+# Then open http://localhost:3000, create a project, and put the keys in .env.
+# Alternatively use the Langfuse Cloud free tier (50k observations/mo) and set
+# LANGFUSE_HOST to the cloud URL — the code path is identical.
+services:
+  langfuse-db:
+    image: postgres:16
+    container_name: graphscout-langfuse-db
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: langfuse-local
+      POSTGRES_DB: langfuse
+    volumes:
+      - langfusedb:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  langfuse:
+    image: langfuse/langfuse:2
+    container_name: graphscout-langfuse
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgresql://langfuse:langfuse-local@langfuse-db:5432/langfuse
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: local-dev-secret-change-me
+      SALT: local-dev-salt-change-me
+      TELEMETRY_ENABLED: "false"
+
+volumes:
+  langfusedb:

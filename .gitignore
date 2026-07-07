@@ -1,0 +1,25 @@
+# Secrets — never committed
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+dist/
+
+# Data & caches (manifests are committed; raw data is not)
+data/*
+!data/.gitkeep
+.llm_cache/
+
+# Eval run records: dev/smoke runs are regenerable noise; commit headline
+# (dev_eval / test) runs explicitly with `git add -f` when they're produced.
+evals/runs/*.json
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

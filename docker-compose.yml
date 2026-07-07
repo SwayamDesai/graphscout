@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: graphscout-postgres
+    environment:
+      POSTGRES_USER: graphscout
+      POSTGRES_PASSWORD: graphscout-local # local dev only; never reused anywhere
+      POSTGRES_DB: graphscout
+    ports:
+      # Host port 5433 (not 5432) to avoid clashing with any other local Postgres.
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U graphscout"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  neo4j:
+    image: neo4j:5-community
+    container_name: graphscout-neo4j
+    environment:
+      NEO4J_AUTH: neo4j/graphscout-local
+      # Heap capped so a laptop stays usable; GDS needed for Leiden communities (Phase 4)
+      NEO4J_server_memory_heap_max__size: 2G
+      NEO4J_server_memory_pagecache_size: 512M
+      NEO4J_PLUGINS: '["graph-data-science"]'
+    ports:
+      # Non-default host ports to avoid clashing with other local Neo4j instances.
+      - "7475:7474" # browser UI
+      - "7688:7687" # bolt
+    volumes:
+      - neo4jdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+# Langfuse (self-hosted observability) is wired in during Phase 1 via its own
+# compose file (docker-compose.langfuse.yml) to keep the default stack light.
+
+volumes:
+  pgdata:
+  neo4jdata:

@@ -1,0 +1,32 @@
+# Shared settings inherited by every arm config. Arm files override only what differs —
+# the diff between arm configs IS the experiment definition.
+corpus:
+  benchmark: musique
+  dataset_id: dgslibisey/MuSiQue # MuSiQue-Answerable (see ADR-007)
+  target_paragraphs: 60000
+  dedup: minhash
+  minhash_threshold: 0.85
+  seed: 42
+  manifest: evals/golden/corpus_manifest.json # written by Phase 1 ingestion
+
+chunking:
+  strategy: paragraph_aligned # recursive fallback for >max_tokens
+  max_tokens: 400
+  context_prefix: title_section # "{title} > {section}: " prepended before embedding
+  parent_expansion: true # small-to-big: embed chunk, feed parent paragraph
+
+eval:
+  dev_eval_questions: 150
+  test_questions: 100 # FROZEN — never tuned against
+  ci_smoke_questions: 30
+  dev_slice_questions: 10
+  # answerable is constant (True) in MuSiQue-Ans, so we stratify on hop_count only;
+  # the field is retained in the schema for a future MuSiQue-Full extension (ADR-007).
+  stratify_by: [hop_count]
+  eval_source_split: validation # eval questions come from here; train paras are distractors only
+  bootstrap_samples: 1000
+
+judge:
+  rubric: prompts/judge_rubric.md # versioned; hash recorded on every score
+  dimensions: [faithfulness, completeness, citation_accuracy]
+  scale: [1, 5]

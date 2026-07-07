@@ -1,0 +1,73 @@
+[project]
+name = "graphscout"
+version = "0.1.0"
+description = "Agentic multi-hop research assistant: graph RAG + agentic retrieval with a calibrated eval harness, LLM-as-judge, observability, and CI regression gates."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+authors = [{ name = "Swayam Desai", email = "desaiswayam71@gmail.com" }]
+dependencies = [
+    "anthropic>=0.90",
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    "pyyaml>=6.0",
+    # --- Phase 1: ingestion, indexing, observability ---
+    "datasets>=3.2",              # MuSiQue loader (Hugging Face)
+    "sentence-transformers>=3.3", # local bge-small embeddings + bge-reranker
+    "psycopg[binary]>=3.2",       # Postgres driver
+    "pgvector>=0.3",              # pgvector Python bindings
+    "datasketch>=1.6",            # MinHash/LSH corpus dedup
+    "langfuse>=2.57,<3",          # observability (self-host or cloud free tier)
+    "tqdm>=4.67",
+]
+
+# Phase 4 will add: neo4j, python-igraph (Leiden). We install real deps rather
+# than deferring, so CI genuinely typechecks and tests the ingestion code —
+# correct CI coverage beats shaving a cached ~30s off the install.
+[dependency-groups]
+dev = [
+    "ruff>=0.9",
+    "mypy>=1.14",
+    "pytest>=8.3",
+    "pre-commit>=4.0",
+    "types-pyyaml",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/graphscout"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["graphscout"]
+
+# These libraries ship no type information; we isolate the untyped boundary here
+# rather than sprinkling `# type: ignore` through the code.
+[[tool.mypy.overrides]]
+module = [
+    "datasets.*",
+    "sentence_transformers.*",
+    "pgvector.*",
+    "datasketch.*",
+    "langfuse.*",
+]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

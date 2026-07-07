@@ -1,0 +1,10 @@
+# Arm 2 — graph RAG: hybrid retrieval + reranking + graph evidence, still single-shot answering.
+# Isolates the value of better retrieval from the value of agentic orchestration.
+extends: configs/base.yaml
+arm: graph
+retrieval:
+  pipeline: [dense, bm25, rrf, rerank, graph_expand]
+  first_stage_k: 50
+  k: 8
+answer:
+  single_shot: true
