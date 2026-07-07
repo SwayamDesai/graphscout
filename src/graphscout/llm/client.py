@@ -54,6 +54,7 @@ class LLMRequest:
     output_schema: dict[str, Any] | None = None
     schema_version: str = "1"
     thinking: bool = False
+    cache_system: bool = False  # cache the (stable) system prefix — e.g. the judge rubric
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -89,7 +90,15 @@ class LLMClient:
             "messages": req.messages,
         }
         if req.system:
-            params["system"] = req.system
+            # Prompt caching: a stable system prefix (the judge rubric, repeated across
+            # every question in a batch) is written once then read at ~0.1x price. No
+            # effect on output, so it stays out of the disk-cache key.
+            if req.cache_system:
+                params["system"] = [
+                    {"type": "text", "text": req.system, "cache_control": {"type": "ephemeral"}}
+                ]
+            else:
+                params["system"] = req.system
         thinking = _thinking_param(model, req.thinking)
         if thinking:
             params["thinking"] = thinking
