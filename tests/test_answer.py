@@ -1,0 +1,29 @@
+"""Answer formatting + parsing (pure, no LLM)."""
+
+from graphscout.evals.answer import format_context, parse_answer
+from graphscout.retrieval.base import ScoredChunk
+
+
+def test_format_context_tags_pids() -> None:
+    chunks = [
+        ScoredChunk(chunk_id="c1", pid="p1", title="Green", text="A band.", score=1.0),
+        ScoredChunk(chunk_id="c2", pid="p2", title="Hillage", text="A person.", score=0.9),
+    ]
+    ctx = format_context(chunks)
+    assert "[p1] Green: A band." in ctx
+    assert "[p2] Hillage: A person." in ctx
+
+
+def test_parse_answer_valid_json() -> None:
+    out = parse_answer('{"answer": "Paris", "cited_pids": ["p1"], "sufficient": true}')
+    assert out.answer == "Paris"
+    assert out.cited_pids == ["p1"]
+    assert out.sufficient is True
+
+
+def test_parse_answer_empty_is_insufficient() -> None:
+    # A refused / empty response degrades gracefully instead of raising.
+    out = parse_answer("")
+    assert out.answer == ""
+    assert out.sufficient is False
+    assert out.cited_pids == []
