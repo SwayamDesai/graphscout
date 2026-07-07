@@ -1,0 +1,12 @@
+{
+  "dataset_id": "dgslibisey/MuSiQue",
+  "seed": 42,
+  "target_paragraphs": 60000,
+  "minhash_threshold": 0.85,
+  "n_eval_questions": 250,
+  "n_protected_paragraphs": 3846,
+  "n_paragraphs": 60000,
+  "n_near_dups_removed": 1256,
+  "paragraph_id_sha256": "5df9dbfe6724d1fc800fd5818f7e8c73a959e8512debecde273bd6e5cb5e271e",
+  "created_at": "2026-07-07T10:41:52.134517+00:00"
+}
