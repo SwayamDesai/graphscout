@@ -20,6 +20,7 @@ dependencies = [
     "pgvector>=0.3",              # pgvector Python bindings
     "datasketch>=1.6",            # MinHash/LSH corpus dedup
     "langfuse>=2.57,<3",          # observability (self-host or cloud free tier)
+    "python-dotenv>=1.0",         # load .env into the environment (Anthropic SDK reads it)
     "tqdm>=4.67",
 ]
 

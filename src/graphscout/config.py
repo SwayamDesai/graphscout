@@ -3,7 +3,12 @@
 Model tiering is a budget-critical, deliberate decision — see docs/decisions/006.
 """
 
+from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Load .env into the process environment so the Anthropic SDK sees ANTHROPIC_API_KEY
+# (it reads os.environ, not our GRAPHSCOUT_-prefixed settings). Never fails if .env is absent.
+load_dotenv()
 
 
 class Settings(BaseSettings):
