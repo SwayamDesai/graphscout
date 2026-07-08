@@ -4,14 +4,15 @@ from graphscout.evals.answer import format_context, parse_answer
 from graphscout.retrieval.base import ScoredChunk
 
 
-def test_format_context_tags_pids() -> None:
+def test_format_context_tags_chunk_ids() -> None:
+    # Chunk-level corpus: context tags by chunk_id (an article contributes several chunks).
     chunks = [
         ScoredChunk(chunk_id="c1", pid="p1", title="Green", text="A band.", score=1.0),
         ScoredChunk(chunk_id="c2", pid="p2", title="Hillage", text="A person.", score=0.9),
     ]
     ctx = format_context(chunks)
-    assert "[p1] Green: A band." in ctx
-    assert "[p2] Hillage: A person." in ctx
+    assert "[c1] Green: A band." in ctx
+    assert "[c2] Hillage: A person." in ctx
 
 
 def test_parse_answer_valid_json() -> None:

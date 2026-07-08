@@ -17,6 +17,15 @@ from graphscout.ingestion.models import MuSiQueQuestion
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GOLDEN_DIR = REPO_ROOT / "evals" / "golden"
 GOLD_MAP_PATH = GOLDEN_DIR / "gold_chunks.json"
+ARTICLE_MANIFEST_PATH = GOLDEN_DIR / "article_corpus_manifest.json"
+
+
+def load_corpus_fingerprint() -> str:
+    """Corpus identity for run provenance — so a corpus swap changes config_hash (M6)."""
+    if not ARTICLE_MANIFEST_PATH.exists():
+        return "unknown"
+    m = json.loads(ARTICLE_MANIFEST_PATH.read_text())
+    return str(m.get("chunk_fingerprint", "unknown"))
 
 
 def load_split_ids(split: str) -> list[str]:

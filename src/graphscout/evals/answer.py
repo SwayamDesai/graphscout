@@ -42,7 +42,7 @@ def load_answer_system() -> str:
 
 
 def format_context(chunks: list[ScoredChunk]) -> str:
-    return "\n\n".join(f"[{c.pid}] {c.title}: {c.text}" for c in chunks)
+    return "\n\n".join(f"[{c.chunk_id}] {c.title}: {c.text}" for c in chunks)
 
 
 def build_answer_request(

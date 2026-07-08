@@ -50,7 +50,13 @@ class WikipediaClient:
         path = self.cache / _cache_name(title)
         if path.exists():
             d = json.loads(path.read_text())
-            return FetchResult(d["status"], d.get("resolved_title"), d.get("extract"))
+            if "status" in d:
+                return FetchResult(d["status"], d.get("resolved_title"), d.get("extract"))
+            # Legacy cache (pre-status probe format {title, extract}): trust a present
+            # extract; a legacy null may have been a transient failure, so refetch it.
+            legacy = d.get("extract")
+            if legacy:
+                return FetchResult("ok", d.get("resolved_title") or d.get("title") or title, legacy)
 
         result = self._request(title)
         if result.status != "error":  # never cache a transient failure as a permanent miss

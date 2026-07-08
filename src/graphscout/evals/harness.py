@@ -3,21 +3,20 @@
 The arm's retrieval pipeline and k come from its config (configs/arms/<arm>.yaml), so the
 experiment is defined by config, not hardcoded branches (see evals/arm_config.py).
 
+Scoring is chunk-level coverage (full-article corpus): retrieval returns chunks; a gold
+paragraph counts as retrieved iff any chunk covering it is in the top-k (see evals/metrics.py
+coverage_*). The gold mapping comes from the committed gold_chunks.json.
+
 Two modes:
 - retrieval-only (free): retrieval metrics only, no LLM calls.
 - full (paid): adds single-shot answer generation + EM/F1, via the Batches API.
 
-Spend safety: a full run prints a projected cost (count_tokens x pricing, batch-discounted)
-and refuses to spend unless `--yes` is passed. Cached requests cost nothing and are excluded
-from the estimate. Partial batch failures are scored as misses and reported, never silently
-dropped. This is the ADR-006 guardrail made executable.
+Spend safety: a full run prints a projected cost and refuses to spend unless `--yes` is passed;
+cached requests are excluded and never re-billed; partial batch failures are scored as misses
+and reported (ADR-006).
 
-    # estimate only (no spend):
-    uv run python -m graphscout.evals.harness --arm baseline --split dev_slice
-    # run + spend:
-    uv run python -m graphscout.evals.harness --arm baseline --split dev_slice --yes
-    # free retrieval-only metrics:
     uv run python -m graphscout.evals.harness --arm baseline --split dev_eval --retrieval-only
+    uv run python -m graphscout.evals.harness --arm baseline --split dev_slice --yes
 """
 
 from __future__ import annotations
@@ -30,23 +29,22 @@ from typing import Any
 from graphscout.config import settings
 from graphscout.evals.answer import build_answer_request, load_answer_system, parse_answer
 from graphscout.evals.arm_config import build_retriever, load_arm_config, retrieval_params
-from graphscout.evals.dataset import load_split_questions
+from graphscout.evals.dataset import EvalQuestion, load_corpus_fingerprint, load_eval_questions
 from graphscout.evals.metrics import (
-    all_support_at_k,
     bootstrap_ci,
+    coverage_all_support_at_k,
+    coverage_mrr,
+    coverage_recall_at_k,
     exact_match,
-    mrr,
-    recall_at_k,
     token_f1,
 )
 from graphscout.evals.provenance import config_hash, git_sha, prompt_hash
 from graphscout.evals.registry import RunRecord, make_run_id
 from graphscout.ingestion.embedder import Embedder
 from graphscout.ingestion.indexer import connect
-from graphscout.ingestion.models import MuSiQueQuestion
 from graphscout.llm.client import LLMClient
 from graphscout.llm.pricing import estimate_cost
-from graphscout.retrieval import Retriever, ScoredChunk, dedup_to_paragraphs
+from graphscout.retrieval import Retriever, ScoredChunk
 
 
 @dataclass
@@ -59,24 +57,24 @@ class EvalConfig:
 
 
 def _retrieve_all(
-    retriever: Retriever, questions: Sequence[MuSiQueQuestion], pool: int
+    retriever: Retriever, questions: Sequence[EvalQuestion], pool: int
 ) -> dict[str, list[ScoredChunk]]:
-    """Retrieve a `pool`-sized candidate set and dedup to paragraphs (full ranked pool, not
-    truncated). Every arm draws from a comparably sized pool; callers slice to top-k for
-    scoring/context, and the recall sweep uses the full pool (fair-comparison rule)."""
-    return {q.qid: dedup_to_paragraphs(retriever.retrieve(q.question, pool)) for q in questions}
+    """Retrieve a `pool`-sized chunk set per question (full ranked pool, not truncated). Every
+    arm draws from a comparably sized pool; callers slice to top-k for scoring/context."""
+    return {q.qid: retriever.retrieve(q.question, pool) for q in questions}
 
 
 def _recall_sweep(
-    retrieved: dict[str, list[ScoredChunk]], questions: Sequence[MuSiQueQuestion], ks: Sequence[int]
+    retrieved: dict[str, list[ScoredChunk]], questions: Sequence[EvalQuestion], ks: Sequence[int]
 ) -> dict[str, float]:
-    """Mean recall at each k from the already-retrieved pool. Diagnostic: if recall keeps
-    climbing with k, evidence is findable-but-low-ranked (agentic re-querying can recover it);
-    a low plateau means later-hop paragraphs are unreachable from the full question."""
+    """Mean coverage recall at each k from the retrieved pool. Diagnostic: recall climbing with
+    k means evidence is findable-but-low-ranked (agentic re-querying can recover it); a low
+    plateau means later-hop evidence is unreachable from the full question."""
     out: dict[str, float] = {}
     for k in ks:
         vals = [
-            recall_at_k([c.pid for c in retrieved[q.qid]], q.support_pids, k) for q in questions
+            coverage_recall_at_k([c.chunk_id for c in retrieved[q.qid]], q.gold_chunk_sets, k)
+            for q in questions
         ]
         out[f"recall@{k}"] = sum(vals) / len(vals)
     return out
@@ -87,7 +85,7 @@ def run_eval(cfg: EvalConfig, *, confirm_spend: bool = False) -> RunRecord | Non
     pipeline, first_stage_k, cfg_k = retrieval_params(arm_cfg)
     k = cfg.k or cfg_k
 
-    questions = load_split_questions(cfg.split, settings.dataset_id, settings.eval_source_split)
+    questions = load_eval_questions(cfg.split, settings.dataset_id, settings.eval_source_split)
     print(f"[{cfg.arm}] {len(questions)} questions from '{cfg.split}' (k={k}, pipeline={pipeline})")
 
     embedder = Embedder(settings.embedding_model)
@@ -100,14 +98,14 @@ def run_eval(cfg: EvalConfig, *, confirm_spend: bool = False) -> RunRecord | Non
 
     rows: list[dict[str, float | str]] = []
     for q in questions:
-        pids = [c.pid for c in retrieved[q.qid]]
+        cids = [c.chunk_id for c in retrieved[q.qid]]
         rows.append(
             {
                 "qid": q.qid,
                 "hop": q.hop_count,
-                "recall": recall_at_k(pids, q.support_pids, k),
-                "all_support": all_support_at_k(pids, q.support_pids, k),
-                "mrr": mrr(pids, q.support_pids),
+                "recall": coverage_recall_at_k(cids, q.gold_chunk_sets, k),
+                "all_support": coverage_all_support_at_k(cids, q.gold_chunk_sets, k),
+                "mrr": coverage_mrr(cids, q.gold_chunk_sets),
             }
         )
 
@@ -148,6 +146,7 @@ def run_eval(cfg: EvalConfig, *, confirm_spend: bool = False) -> RunRecord | Non
                 "first_stage_k": first_stage_k,
                 "gen_model": cfg.gen_model,
                 "split": cfg.split,
+                "corpus": load_corpus_fingerprint(),  # corpus swap changes the hash (M6)
             }
         ),
         prompt_hashes=prompt_hashes,
@@ -162,14 +161,18 @@ def run_eval(cfg: EvalConfig, *, confirm_spend: bool = False) -> RunRecord | Non
     print(f"\nRun written -> {path}")
     for name, (m, lo, hi) in ((n, tuple(v)) for n, v in metrics.items()):
         print(f"  {name:12s} {m:.3f}  [{lo:.3f}, {hi:.3f}]")
-    if not cfg.retrieval_only:
+    if cfg.retrieval_only:
+        print(
+            "  recall sweep " + "  ".join(f"{n} {v:.3f}" for n, v in extra["recall_sweep"].items())
+        )
+    else:
         print(f"  cost         ${cost:.4f}")
     return record
 
 
 def _run_generation(
     cfg: EvalConfig,
-    questions: Sequence[MuSiQueQuestion],
+    questions: Sequence[EvalQuestion],
     retrieved: dict[str, list[ScoredChunk]],
     rows: list[dict[str, float | str]],
     k: int,
@@ -179,7 +182,7 @@ def _run_generation(
 ) -> float:
     llm = LLMClient(settings.llm_cache_dir, cfg.gen_model)
     system = load_answer_system()
-    # Answer context is the top-k paragraphs (fair-comparison budget), not the full pool.
+    # Answer context is the top-k chunks (fair-comparison budget), not the full pool.
     requests = [
         build_answer_request(
             q.qid, q.question, retrieved[q.qid][:k], model=cfg.gen_model, system=system
@@ -198,11 +201,9 @@ def _run_generation(
     extra["n_failed"] = n_failed
     if n_failed:
         print(
-            f"WARNING: {n_failed}/{len(questions)} requests returned no result "
-            f"(failed/expired) — scored as misses (em=f1=0)."
+            f"WARNING: {n_failed}/{len(questions)} requests returned no result — scored as em=f1=0."
         )
 
-    by_qid = {q.qid: q for q in questions}
     row_by_qid = {r["qid"]: r for r in rows}
     cost = 0.0
     for q in questions:  # iterate the full expected set, not just what came back
@@ -214,7 +215,7 @@ def _run_generation(
         if not res.cached:
             cost += estimate_cost(res.model, res.input_tokens, res.output_tokens, batch=True)
         ans = parse_answer(res.text)
-        golds = [by_qid[q.qid].answer, *by_qid[q.qid].answer_aliases]
+        golds = [q.answer, *q.answer_aliases]
         row["em"] = exact_match(ans.answer, golds)
         row["f1"] = token_f1(ans.answer, golds)
         row["sufficient"] = float(ans.sufficient)

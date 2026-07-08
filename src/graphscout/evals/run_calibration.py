@@ -38,7 +38,7 @@ from graphscout.ingestion.indexer import connect
 from graphscout.ingestion.models import MuSiQueQuestion
 from graphscout.llm.client import LLMClient
 from graphscout.llm.pricing import estimate_cost
-from graphscout.retrieval import DenseRetriever, dedup_to_paragraphs
+from graphscout.retrieval import DenseRetriever
 
 OUT_DIR = Path(__file__).resolve().parents[3] / "evals" / "calibration"
 
@@ -67,9 +67,7 @@ def run(split: str, n: int, gen_model: str, judge_model: str, confirm_spend: boo
     try:
         dense = DenseRetriever(conn, embedder)
         evidence = {
-            q.qid: dedup_to_paragraphs(dense.retrieve(q.question, settings.first_stage_k))[
-                : settings.final_k
-            ]
+            q.qid: dense.retrieve(q.question, settings.first_stage_k)[: settings.final_k]
             for q in questions
         }
     finally:

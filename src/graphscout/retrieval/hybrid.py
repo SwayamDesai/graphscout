@@ -1,15 +1,18 @@
-"""Composable hybrid retriever: dense + lexical -> RRF -> (dedup to paragraphs) -> rerank.
+"""Composable hybrid retriever: dense + lexical -> RRF -> rerank.
 
 Stages are toggleable so the eval arms are configuration, not forks:
 - baseline arm uses DenseRetriever directly (dense-only, single stage);
 - graph arm uses this with rerank on (and Phase 4 adds a graph-expansion stage).
+
+Retrieval is chunk-level: in the full-article corpus an article's chunks are distinct
+retrieval units, so we do NOT collapse them (the RRF output is already unique by chunk_id).
 
 Ablations in Phase 2 (dense-only vs hybrid vs hybrid+rerank) are just three settings here.
 """
 
 from __future__ import annotations
 
-from graphscout.retrieval.base import Retriever, ScoredChunk, dedup_to_paragraphs
+from graphscout.retrieval.base import Retriever, ScoredChunk
 from graphscout.retrieval.fusion import reciprocal_rank_fusion
 from graphscout.retrieval.rerank import Reranker
 
@@ -32,10 +35,9 @@ class HybridRetriever:
     def retrieve(self, query: str, k: int) -> list[ScoredChunk]:
         dense_hits = self._dense.retrieve(query, self._first_stage_k)
         lexical_hits = self._lexical.retrieve(query, self._first_stage_k)
-        fused = reciprocal_rank_fusion([dense_hits, lexical_hits], k=self._rrf_k)
-        paragraphs = dedup_to_paragraphs(fused)
+        fused = reciprocal_rank_fusion([dense_hits, lexical_hits], k=self._rrf_k)  # unique chunks
 
         if self._reranker is None:
-            return paragraphs[:k]
+            return fused[:k]
         # Rerank the fused candidate pool, then take the final-k.
-        return self._reranker.rerank(query, paragraphs[: self._first_stage_k], k)
+        return self._reranker.rerank(query, fused[: self._first_stage_k], k)
