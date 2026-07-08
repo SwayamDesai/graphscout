@@ -1,7 +1,8 @@
 # GraphScout
 
-**Agentic multi-hop research assistant** — graph RAG + agentic retrieval over a 60k-paragraph
-Wikipedia corpus, with the measurement infrastructure production LLM teams actually run:
+**Agentic multi-hop research assistant** — graph RAG + agentic retrieval over a full-article
+Wikipedia corpus (~3,900 articles chunked into 30k passages), with the measurement
+infrastructure production LLM teams actually run:
 a versioned eval harness, a calibrated LLM-as-judge, full request tracing, and a CI gate
 that blocks quality regressions.
 
@@ -24,20 +25,22 @@ each fix buys:
 Headline results table lands here after Phase 5. Metrics: retrieval recall@k, answer F1,
 hop coverage, judge-scored faithfulness, $/question, p50 latency — each with bootstrap 95% CIs.
 
-### Early retrieval finding (dev set, n=150, free — no LLM)
+### Retrieval finding (full-article corpus, dev set, n=150, free — no LLM)
 
 | Arm | recall@8 | all-support@8 | MRR |
 |---|---|---|---|
-| Dense-only | 0.429 [.383,.477] | 0.140 | 0.659 |
-| Hybrid + rerank | 0.417 [.373,.466] | 0.120 | 0.673 |
+| Dense-only | 0.454 [.406,.505] | 0.140 [.087,.200] | 0.680 [.612,.742] |
+| Hybrid + rerank + graph-expand | **0.506** [.458,.558] | **0.187** [.127,.253] | **0.767** [.708,.828] |
 
-Both arms scored on top-8 paragraphs from a comparable 50-candidate pool; numbers come from
-committed, provenance-stamped run records (`evals/runs/{baseline,graph}_dev_eval_*.json`).
-Single-shot retrieval gets *all* gold paragraphs into the top-8 for only **14%** of
-multi-hop questions, and recall plateaus at ~0.54 even at k=50 — quantifying the multi-hop
-bottleneck that the graph and agentic arms are built to close. (Reranking lifts precision@1
-but not multi-hop recall — it optimizes relevance to the surface question, not coverage of
-the reasoning chain.) See [docs/ai_interview_notes.md](docs/ai_interview_notes.md).
+Scored as **chunk-level coverage** (a gold paragraph counts as retrieved iff any chunk covering
+it lands in the top-8) over a 50-candidate pool; numbers come from committed,
+provenance-stamped run records (`evals/runs/{baseline,graph}_dev_eval_*.json`, corpus
+fingerprint `09ccd8fa`). The hybrid arm's lift is a **ranking** win, not a coverage win: both
+arms plateau at the same ~0.62 recall@50, but hybrid+rerank pulls gold higher into the top-8
+(MRR 0.68 → 0.77). Even so, single-shot retrieval gets *all* gold chunks into the top-8 for
+only **19%** of multi-hop questions — later-hop evidence stays unreachable from the surface
+question, which is exactly the bottleneck the agentic arm (Phase 5) is built to close.
+See [docs/ai_interview_notes.md](docs/ai_interview_notes.md).
 
 ## Stack
 
@@ -68,7 +71,7 @@ docs/             architecture.md · decisions/ (ADRs) · ai_interview_notes.md
 ## Status
 
 - [x] Phase 0 — scaffolding, standards, CI, ADRs
-- [x] Phase 1 — 60k-paragraph corpus, hybrid pgvector index, Langfuse wrapper
+- [x] Phase 1 — full-article corpus (~3.9k articles → 30k chunks), hybrid pgvector index, Langfuse wrapper
 - [x] Phase 2 — retrieval stack, eval harness, cost-aware LLM client, retrieval ablation *(answer-generation runs pending API key)*
 - [ ] Phase 3 — LLM-as-judge + human calibration study
 - [ ] Phase 4 — knowledge graph (closed schema, entity resolution, communities)

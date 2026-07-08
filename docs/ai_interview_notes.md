@@ -61,6 +61,14 @@ Langfuse tracing wrapper. Verified corpus: 60,000 paragraphs, 3,846 eval-questio
 protected from dedup (all paragraphs of the 250 eval questions — their ~2-4-per-question
 gold-supporting subset is always among them), 1,256 near-duplicates removed.
 
+> **Superseded (Phase 1b — full-article migration).** MuSiQue's stock corpus is *pre-chunked*
+> gold paragraphs, so the chunker was never truly exercised and retrieval was easier than
+> production. Rebuilt on **~3.9k full Wikipedia articles** (fetched via the MediaWiki API,
+> `~7.8` chunks/article → 30k chunks). Gold paragraphs now map to their *covering chunk(s)* and
+> scoring is chunk-level coverage (see Phase 2). This is strictly harder and production-realistic
+> — the chunking + covering-map logic is now on the critical path. Recall ceiling is still 1.0
+> via fallback-chunk injection for uncovered gold.
+
 ### Interview-ready concepts
 
 **Q: Why are paragraph IDs content hashes instead of sequential?**
@@ -117,40 +125,45 @@ Batches API), single-shot answer generation with schema-constrained output, and 
 harness that writes versioned run records with full provenance. Retrieval numbers were
 locked on the 150-question dev set — for free, before any generation spend.
 
-### The headline retrieval finding (dev_eval, n=150, k=8)
+### The headline retrieval finding (full-article corpus, dev_eval, n=150, k=8)
 | Arm | recall@8 | all_support@8 | MRR |
 |---|---|---|---|
-| Dense-only | 0.429 [.383,.477] | 0.140 | 0.659 |
-| Hybrid + rerank | 0.417 [.373,.466] | 0.120 | 0.673 |
+| Dense-only | 0.454 [.406,.505] | 0.140 [.087,.200] | 0.680 [.612,.742] |
+| Hybrid + rerank + graph-expand | 0.506 [.458,.558] | 0.187 [.127,.253] | 0.767 [.708,.828] |
 
-Recall sweep (hybrid): recall@5 .391 → @8 .417 → @20 .486 → @50 .541
+Recall sweep — dense: @5 .413 → @8 .454 → @20 .544 → @50 .628; hybrid: @5 .471 → @8 .506 →
+@20 .581 → @50 .624.
 
-Both arms are scored on top-8 paragraphs drawn from a comparable 50-candidate pool (the
-dense arm pools 50 chunks then dedups to paragraphs, so it isn't handicapped vs the hybrid
-arm). Numbers are read from committed run records under `evals/runs/`, each carrying git SHA,
-config hash, and model ids — the flagship result is itself reproducible, not just prose.
+Scoring is **chunk-level coverage**: the corpus is ~3.9k full Wikipedia articles chunked into
+30k passages, and a gold MuSiQue paragraph counts as retrieved iff any chunk *covering* it
+(content-word overlap ≥ 0.4) is in the top-k. 51 fallback chunks were injected for gold
+paragraphs no chunk covered, so the recall ceiling stays 1.0 and a miss is always the
+retriever's fault, never the mapping's. Both arms draw from a comparable 50-candidate pool.
+Numbers are read from committed run records under `evals/runs/` (corpus fingerprint
+`09ccd8fa`), each carrying git SHA, config hash, and model ids — reproducible, not just prose.
 
 ### Interview-ready concepts
 
-**Q: Your fancy hybrid+rerank retriever is no better than plain dense. Isn't that a failure?**
-No — it's the most informative result in the phase, and it's mechanistic. A cross-encoder
-reranks by relevance to the *full surface question*. On a multi-hop question, that promotes
-the first-hop paragraph (which lexically matches the question) and demotes later-hop
-paragraphs (which don't). So MRR rises (better precision@1: .667 vs .653) while multi-hop
-recall doesn't. The lesson: single-shot retrieval optimizes the wrong objective for
-multi-hop. That's the quantified motivation for the agentic arm, which retrieves per
+**Q: Hybrid+rerank+graph-expand beats dense by ~5 pts recall@8. Where does the lift come from —
+finding more evidence, or ranking it better?** Ranking, almost entirely. Look at the sweep:
+both arms converge to the *same* ~0.62 recall@50, so neither finds materially more gold across
+a wide pool — but the hybrid arm pulls what it finds higher into the top-8 (MRR 0.68 → 0.77,
+recall@8 .454 → .506). A cross-encoder optimizes relevance to the *surface* question, which is
+great for precision on the first hop; it can't manufacture coverage of later-hop evidence that
+the surface query never expresses. So hybrid buys a real but bounded win, and the remaining gap
+is a *coverage* problem — the quantified motivation for the agentic arm, which retrieves per
 *decomposed sub-question* instead of once for the whole chain.
 
-**Q: What does all_support@8 = 0.14 tell you?**
-Only 14% of questions get *every* gold paragraph into the top-8 from one query — so 86% are
-un-answerable by construction with single-shot RAG, no matter how good the generator is. This
-isolates the bottleneck as retrieval, not generation, and predicts where the agent's lift
-will come from.
+**Q: What does all_support@8 tell you?**
+Only ~19% of questions get *every* gold chunk into the top-8 from one query (dense: 14%,
+hybrid: 19%) — so ~80% are un-answerable by construction with single-shot RAG, no matter how
+good the generator is. This isolates the bottleneck as retrieval, not generation, and predicts
+where the agent's lift will come from.
 
-**Q: The recall sweep plateaus at ~0.54 even at k=50. So?**
-Two regimes: evidence that's *findable but low-ranked* (recall climbs .39→.54 as k grows —
+**Q: The recall sweep plateaus at ~0.62 even at k=50. So?**
+Two regimes: evidence that's *findable but low-ranked* (recall climbs .41→.63 as k grows —
 iterative retrieval can recover it) and evidence that's *effectively unreachable* from the
-full question (~46% still missing at k=50). The first regime motivates agentic re-querying;
+full question (~38% still missing at k=50). The first regime motivates agentic re-querying;
 the second motivates graph RAG (reach it via entity connections, not lexical/semantic match).
 
 **Q: Why measure retrieval before spending anything on generation?**
