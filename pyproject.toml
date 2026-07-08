@@ -66,6 +66,7 @@ module = [
     "pgvector.*",
     "datasketch.*",
     "langfuse.*",
+    "tqdm.*",
 ]
 ignore_missing_imports = true
 

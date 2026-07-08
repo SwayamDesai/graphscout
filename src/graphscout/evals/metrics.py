@@ -75,6 +75,38 @@ def mrr(retrieved_pids: Sequence[str], gold_pids: Sequence[str]) -> float:
     return 0.0
 
 
+# --- Coverage metrics (full-article corpus) ------------------------------------------
+# A gold paragraph maps to the chunk(s) that cover it; it is "retrieved" iff any covering
+# chunk is in the top-k. `gold_sets` is one covering-chunk-id set per gold paragraph.
+
+
+def coverage_recall_at_k(
+    retrieved_chunk_ids: Sequence[str], gold_sets: Sequence[Sequence[str]], k: int
+) -> float:
+    if not gold_sets:
+        return 0.0
+    topk = set(retrieved_chunk_ids[:k])
+    covered = sum(1 for s in gold_sets if topk.intersection(s))
+    return covered / len(gold_sets)
+
+
+def coverage_all_support_at_k(
+    retrieved_chunk_ids: Sequence[str], gold_sets: Sequence[Sequence[str]], k: int
+) -> float:
+    if not gold_sets:
+        return 0.0
+    topk = set(retrieved_chunk_ids[:k])
+    return float(all(topk.intersection(s) for s in gold_sets))
+
+
+def coverage_mrr(retrieved_chunk_ids: Sequence[str], gold_sets: Sequence[Sequence[str]]) -> float:
+    gold_flat: set[str] = set().union(*(set(s) for s in gold_sets)) if gold_sets else set()
+    for rank, cid in enumerate(retrieved_chunk_ids, start=1):
+        if cid in gold_flat:
+            return 1.0 / rank
+    return 0.0
+
+
 def bootstrap_ci(
     values: Sequence[float], *, n_samples: int = 1000, confidence: float = 0.95, seed: int = 0
 ) -> tuple[float, float, float]:

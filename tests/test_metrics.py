@@ -3,6 +3,9 @@
 from graphscout.evals.metrics import (
     all_support_at_k,
     bootstrap_ci,
+    coverage_all_support_at_k,
+    coverage_mrr,
+    coverage_recall_at_k,
     exact_match,
     mrr,
     normalize_answer,
@@ -40,6 +43,19 @@ def test_all_support_and_mrr() -> None:
     assert all_support_at_k(retrieved, ["p1", "p5"], k=3) == 0.0
     assert mrr(retrieved, ["p1"]) == 0.5  # first gold at rank 2
     assert mrr(retrieved, ["absent"]) == 0.0
+
+
+def test_coverage_metrics() -> None:
+    retrieved = ["c1", "c2", "c3", "c4"]
+    # Two gold paragraphs: first covered by c2 OR c9, second by c4.
+    gold = [["c2", "c9"], ["c4"]]
+    assert coverage_recall_at_k(retrieved, gold, 4) == 1.0
+    assert coverage_recall_at_k(retrieved, gold, 2) == 0.5  # only the first is in top-2
+    assert coverage_all_support_at_k(retrieved, gold, 4) == 1.0
+    assert coverage_all_support_at_k(retrieved, gold, 2) == 0.0
+    assert coverage_mrr(retrieved, gold) == 0.5  # first covering chunk c2 at rank 2
+    assert coverage_mrr(["x", "y"], gold) == 0.0
+    assert coverage_recall_at_k(retrieved, [], 4) == 0.0
 
 
 def test_bootstrap_ci_brackets_mean() -> None:

@@ -106,3 +106,34 @@ def chunk_corpus(
     for para in paragraphs:
         out.extend(chunk_paragraph(para, max_tokens, count))
     return out
+
+
+def chunk_document(
+    doc: Paragraph, max_tokens: int, count: TokenCounter = word_token_counter
+) -> list[Chunk]:
+    """Chunk a long document (a full Wikipedia article) into <= max_tokens pieces.
+
+    Unlike chunk_paragraph, `parent_text` is the chunk's *own* body, not the whole document —
+    small-to-big's "feed the parent" makes sense for a short paragraph but not for a
+    multi-thousand-token article (which won't fit the answer context). Each chunk is thus a
+    self-contained retrieval + context unit, the standard pattern for long-document RAG.
+    `pid` is the article's content id, shared across its chunks.
+    """
+    prefix = _context_prefix(doc.title, None)
+    bodies = (
+        [doc.text]
+        if count(doc.text) <= max_tokens
+        else _split_oversized(doc.text, max_tokens, count)
+    )
+    return [
+        Chunk(
+            chunk_id=f"{doc.pid}:{i}",
+            pid=doc.pid,
+            title=doc.title,
+            section=None,
+            embed_text=f"{prefix}{body}",
+            parent_text=body,  # self, not the whole article
+            ordinal=i,
+        )
+        for i, body in enumerate(bodies)
+    ]
