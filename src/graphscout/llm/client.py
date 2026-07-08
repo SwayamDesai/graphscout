@@ -12,6 +12,7 @@ support the param, adaptive when explicitly requested; omitted on models without
 
 from __future__ import annotations
 
+import sys
 import time
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -180,12 +181,20 @@ class LLMClient:
             time.sleep(poll_seconds)
 
         model_by_id = {req.custom_id: (req.model or self._default_model) for req in pending}
+        failed: list[tuple[str, str]] = []
         for entry in self._client.messages.batches.results(batch.id):
             if entry.result.type != "succeeded":
+                failed.append((entry.custom_id, entry.result.type))  # surfaced, not swallowed
                 continue
             result = _parse_message(entry.result.message, model_by_id[entry.custom_id])
             self._cache.put(keys[entry.custom_id], _result_to_cache(result))
             out[entry.custom_id] = result
+        if failed:
+            shown = ", ".join(f"{cid}:{t}" for cid, t in failed[:5])
+            suffix = " ..." if len(failed) > 5 else ""
+            print(
+                f"[batch {batch.id}] {len(failed)} not succeeded: {shown}{suffix}", file=sys.stderr
+            )
         return out
 
 

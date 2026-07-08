@@ -2,8 +2,8 @@
 
 Each eval writes one JSON record capturing full provenance (git SHA, prompt hashes, config
 hash, model ids, dataset/split) plus aggregate metrics (with CIs), per-question rows, and
-measured cost. This is what lets `make reproduce-eval` replay a run and what the CI gate
-diffs against a stored baseline.
+measured cost. The recorded config/prompt/model provenance is what makes a run replayable
+and what the CI gate (Phase 5) will diff against a stored baseline.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ class RunRecord:
     retrieval_only: bool
     created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     per_question: list[dict[str, Any]] = field(default_factory=list)
+    extra: dict[str, Any] = field(default_factory=dict)  # e.g. recall sweep, n_failed
 
     def write(self) -> Path:
         RUNS_DIR.mkdir(parents=True, exist_ok=True)

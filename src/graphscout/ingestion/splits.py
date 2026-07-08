@@ -26,21 +26,32 @@ class SplitSizes:
 
 
 def _stratified_sample(qids_by_hop: dict[int, list[str]], n: int, rng: random.Random) -> list[str]:
-    """Proportional allocation across hop strata, deterministic under rng."""
+    """Proportional allocation across hop strata via the largest-remainder (Hamilton) method.
+
+    Floor each stratum's exact quota, then hand the leftover seats to the largest fractional
+    remainders (rng breaks ties), respecting each stratum's capacity. This sums to exactly n
+    without the earlier end-truncation, which silently dropped the highest-hop stratum.
+    Pools are pre-shuffled by the caller, so `pool[:alloc]` is a uniform random subset.
+    """
     total = sum(len(v) for v in qids_by_hop.values())
     if n > total:
         raise ValueError(f"requested {n} questions but only {total} available")
-    picked: list[str] = []
-    for hop in sorted(qids_by_hop):
-        pool = qids_by_hop[hop]
-        share = round(n * len(pool) / total)
-        picked.extend(pool[:share])
-    # Correct rounding drift to land exactly on n.
-    leftovers = [q for pool in qids_by_hop.values() for q in pool if q not in set(picked)]
-    rng.shuffle(leftovers)
-    while len(picked) < n:
-        picked.append(leftovers.pop())
-    return picked[:n]
+    hops = sorted(qids_by_hop)
+    exact = {h: n * len(qids_by_hop[h]) / total for h in hops}
+    alloc = {h: int(exact[h]) for h in hops}  # floor
+
+    order = list(hops)
+    rng.shuffle(order)  # deterministic tie-break among equal remainders
+    order.sort(key=lambda h: exact[h] - alloc[h], reverse=True)
+    remaining = n - sum(alloc.values())
+    i = 0
+    while remaining > 0:
+        h = order[i % len(order)]
+        if alloc[h] < len(qids_by_hop[h]):
+            alloc[h] += 1
+            remaining -= 1
+        i += 1
+    return [q for h in hops for q in qids_by_hop[h][: alloc[h]]]
 
 
 def _group_and_shuffle(

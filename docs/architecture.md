@@ -54,7 +54,8 @@ Full rationale per decision in `docs/decisions/`. Summary:
   (Cohen's κ), position-bias controlled, prompt-hash guarded
 - **Model tiering:** Haiku (extraction) / Sonnet (dev runs, judge) / Opus (one headline run)
 - **Everything versioned:** run registry records git SHA, config hash, prompt hashes, model IDs,
-  dataset version; `make reproduce-eval` replays any historical run
+  and dataset version on every run — enough provenance to replay it (a `reproduce-eval`
+  convenience target is planned for Phase 5, alongside the CI gate that diffs against a baseline)
 
 ## Budget (~$28–35 total; infra $0)
 

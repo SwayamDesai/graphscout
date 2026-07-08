@@ -168,7 +168,14 @@ class Judge:
         rev = self._client.batch_complete(swapped)
         out: dict[str, tuple[str, str]] = {}
         for q, *_ in items:
+            swap_id = f"{q}::swap"
             ab = json.loads(fwd[q].text)["verdict"] if q in fwd and fwd[q].text else "tie"
-            ba = json.loads(rev[f"{q}::swap"].text)["verdict"] if f"{q}::swap" in rev else "tie"
+            # Guard on non-empty text (not just key presence): a refused swap has empty text,
+            # and json.loads("") would raise — mirror the AB branch's guard.
+            ba = (
+                json.loads(rev[swap_id].text)["verdict"]
+                if rev.get(swap_id) and rev[swap_id].text
+                else "tie"
+            )
             out[q] = (ab, ba)
         return out

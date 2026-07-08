@@ -28,7 +28,8 @@ def test_key_changes_with_prompt() -> None:
 
 
 def test_batch_discount() -> None:
+    # Sonnet 5 intro input rate is $2/MTok; batch halves it.
     full = estimate_cost("claude-sonnet-5", 1_000_000, 0)
     batched = estimate_cost("claude-sonnet-5", 1_000_000, 0, batch=True)
-    assert full == 3.0
-    assert batched == 1.5
+    assert full == 2.0
+    assert batched == 1.0

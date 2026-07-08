@@ -7,7 +7,7 @@ up to `target` unique paragraphs, dropping near-duplicates as it goes.
 
 The manifest is a small, committable fingerprint (recipe + counts + a content hash of the
 sorted paragraph ids), not the 60k-id list — the corpus is reproducible from the recipe,
-and the hash lets `make reproduce` verify a rebuild is byte-identical.
+and the content hash lets a rebuild be verified byte-identical.
 """
 
 from __future__ import annotations

@@ -28,5 +28,6 @@ eval:
 
 judge:
   rubric: prompts/judge_rubric.md # versioned; hash recorded on every score
-  dimensions: [faithfulness, completeness, citation_accuracy]
+  # Kept in sync with evals/judge.py DIMENSIONS (correctness first).
+  dimensions: [correctness, faithfulness, completeness, citation_accuracy]
   scale: [1, 5]

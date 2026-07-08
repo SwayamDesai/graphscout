@@ -7,9 +7,11 @@ harness runs bulk work through batches, so `batch=True` is the common path here.
 from __future__ import annotations
 
 # (input_usd_per_mtok, output_usd_per_mtok)
+# Sonnet 5 is at introductory pricing ($2/$10) through 2026-08-31; it reverts to $3/$15
+# after. Every run in this project falls inside the intro window, so we price at intro.
 PRICES: dict[str, tuple[float, float]] = {
     "claude-haiku-4-5": (1.0, 5.0),
-    "claude-sonnet-5": (3.0, 15.0),
+    "claude-sonnet-5": (2.0, 10.0),  # intro through 2026-08-31; standard is (3.0, 15.0)
     "claude-opus-4-8": (5.0, 25.0),
     "claude-opus-4-7": (5.0, 25.0),
 }

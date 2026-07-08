@@ -28,9 +28,11 @@ hop coverage, judge-scored faithfulness, $/question, p50 latency — each with b
 
 | Arm | recall@8 | all-support@8 | MRR |
 |---|---|---|---|
-| Dense-only | 0.429 [.383,.477] | 0.140 | 0.653 |
-| Hybrid + rerank | 0.417 [.373,.466] | 0.120 | 0.667 |
+| Dense-only | 0.429 [.383,.477] | 0.140 | 0.659 |
+| Hybrid + rerank | 0.417 [.373,.466] | 0.120 | 0.673 |
 
+Both arms scored on top-8 paragraphs from a comparable 50-candidate pool; numbers come from
+committed, provenance-stamped run records (`evals/runs/{baseline,graph}_dev_eval_*.json`).
 Single-shot retrieval gets *all* gold paragraphs into the top-8 for only **14%** of
 multi-hop questions, and recall plateaus at ~0.54 even at k=50 — quantifying the multi-hop
 bottleneck that the graph and agentic arms are built to close. (Reranking lifts precision@1

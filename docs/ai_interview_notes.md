@@ -57,8 +57,9 @@ MuSiQue loader (content-addressed paragraphs), 60,000-paragraph corpus builder w
 gold-evidence protection + MinHash near-dup removal, stratified leakage-safe splits,
 paragraph-aligned chunker with contextual prefix + small-to-big, local bge-small embedder
 (MPS→CPU fallback), pgvector index (HNSW dense + Postgres FTS lexical), and a no-op-safe
-Langfuse tracing wrapper. Verified corpus: 60,000 paragraphs, 3,846 gold-supporting
-paragraphs protected, 1,256 near-duplicates removed.
+Langfuse tracing wrapper. Verified corpus: 60,000 paragraphs, 3,846 eval-question paragraphs
+protected from dedup (all paragraphs of the 250 eval questions — their ~2-4-per-question
+gold-supporting subset is always among them), 1,256 near-duplicates removed.
 
 ### Interview-ready concepts
 
@@ -119,10 +120,15 @@ locked on the 150-question dev set — for free, before any generation spend.
 ### The headline retrieval finding (dev_eval, n=150, k=8)
 | Arm | recall@8 | all_support@8 | MRR |
 |---|---|---|---|
-| Dense-only | 0.429 [.383,.477] | 0.140 | 0.653 |
-| Hybrid + rerank | 0.417 [.373,.466] | 0.120 | 0.667 |
+| Dense-only | 0.429 [.383,.477] | 0.140 | 0.659 |
+| Hybrid + rerank | 0.417 [.373,.466] | 0.120 | 0.673 |
 
 Recall sweep (hybrid): recall@5 .391 → @8 .417 → @20 .486 → @50 .541
+
+Both arms are scored on top-8 paragraphs drawn from a comparable 50-candidate pool (the
+dense arm pools 50 chunks then dedups to paragraphs, so it isn't handicapped vs the hybrid
+arm). Numbers are read from committed run records under `evals/runs/`, each carrying git SHA,
+config hash, and model ids — the flagship result is itself reproducible, not just prose.
 
 ### Interview-ready concepts
 
