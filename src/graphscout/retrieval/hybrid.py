@@ -33,11 +33,14 @@ class HybridRetriever:
         self._rrf_k = rrf_k
 
     def retrieve(self, query: str, k: int) -> list[ScoredChunk]:
-        dense_hits = self._dense.retrieve(query, self._first_stage_k)
-        lexical_hits = self._lexical.retrieve(query, self._first_stage_k)
+        # Candidate width tracks the larger of the configured first stage and the requested k,
+        # so the pool never underfills the request.
+        width = max(self._first_stage_k, k)
+        dense_hits = self._dense.retrieve(query, width)
+        lexical_hits = self._lexical.retrieve(query, width)
         fused = reciprocal_rank_fusion([dense_hits, lexical_hits], k=self._rrf_k)  # unique chunks
 
         if self._reranker is None:
             return fused[:k]
         # Rerank the fused candidate pool, then take the final-k.
-        return self._reranker.rerank(query, fused[: self._first_stage_k], k)
+        return self._reranker.rerank(query, fused[:width], k)

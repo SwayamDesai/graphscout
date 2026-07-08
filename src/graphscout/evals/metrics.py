@@ -1,9 +1,11 @@
 """Deterministic evaluation metrics.
 
-Retrieval (paragraph-level, vs gold supporting paragraphs):
-  - recall@k        : fraction of gold paragraphs present in the top-k
-  - all_support@k   : 1 if *every* gold paragraph is in the top-k (strict multi-hop proxy)
-  - mrr             : reciprocal rank of the first gold paragraph
+Retrieval — chunk-level coverage (full-article corpus; the live scoring path):
+  - coverage_recall@k / coverage_all_support@k / coverage_mrr, scored against one
+    covering-chunk-id set per gold paragraph (a gold paragraph is retrieved iff any of its
+    covering chunks is in the top-k).
+The plain recall@k / all_support@k / mrr below are the paragraph-level equivalents, kept as
+reference implementations (the coverage_* functions generalize them to id-sets).
 
 Answer (SQuAD/MuSiQue normalization):
   - exact_match, token_f1, both maxed over the gold answer + its aliases

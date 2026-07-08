@@ -91,7 +91,7 @@ def run(split: str, n: int, gen_model: str, judge_model: str, confirm_spend: boo
             q.question,
             _golds(q)[0],
             "placeholder",
-            [(c.pid, c.text) for c in evidence[q.qid]],
+            [(c.chunk_id, c.text) for c in evidence[q.qid]],
         )
         for q in questions
     ]
@@ -125,7 +125,7 @@ def run(split: str, n: int, gen_model: str, judge_model: str, confirm_spend: boo
             q.question,
             _golds(q)[0],
             answers[q.qid].answer,
-            [(c.pid, c.text) for c in evidence[q.qid]],
+            [(c.chunk_id, c.text) for c in evidence[q.qid]],
         )
         for q in questions
         if q.qid in answers

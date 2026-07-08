@@ -26,6 +26,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import psycopg
+
 from graphscout.config import settings
 from graphscout.evals.answer import build_answer_request, load_answer_system, parse_answer
 from graphscout.evals.arm_config import build_retriever, load_arm_config, retrieval_params
@@ -80,6 +82,30 @@ def _recall_sweep(
     return out
 
 
+def _validate_corpus(questions: Sequence[EvalQuestion], conn: psycopg.Connection) -> None:
+    """Fail loudly (not silently score 0) on a bad/stale gold map — the guardrails the second
+    review asked for. M-1: every scored question must have a non-empty gold mapping. M-2: the
+    gold chunk-ids must actually exist in the live corpus (catches gold_chunks.json vs DB drift,
+    e.g. after a chunk-size change re-indexes with new positional ids)."""
+    missing = [q.qid for q in questions if not any(q.gold_chunk_sets)]
+    if missing:
+        raise SystemExit(
+            f"{len(missing)}/{len(questions)} questions have no gold mapping "
+            f"(e.g. {missing[:3]}). Rebuild the corpus + gold map before scoring."
+        )
+    sample = list({cid for q in questions[:20] for s in q.gold_chunk_sets for cid in s})[:100]
+    if sample:
+        row = conn.execute(
+            "SELECT count(*) FROM chunks WHERE chunk_id = ANY(%s)", (sample,)
+        ).fetchone()
+        found = int(row[0]) if row else 0
+        if found < len(sample):
+            raise SystemExit(
+                f"gold_chunks.json references chunk-ids absent from the DB "
+                f"({found}/{len(sample)} found). Corpus and gold map are out of sync — rebuild."
+            )
+
+
 def run_eval(cfg: EvalConfig, *, confirm_spend: bool = False) -> RunRecord | None:
     arm_cfg = load_arm_config(cfg.arm)
     pipeline, first_stage_k, cfg_k = retrieval_params(arm_cfg)
@@ -91,6 +117,7 @@ def run_eval(cfg: EvalConfig, *, confirm_spend: bool = False) -> RunRecord | Non
     embedder = Embedder(settings.embedding_model)
     conn = connect(settings.postgres_dsn)
     try:
+        _validate_corpus(questions, conn)
         retriever = build_retriever(arm_cfg, conn, embedder)
         retrieved = _retrieve_all(retriever, questions, first_stage_k)
     finally:

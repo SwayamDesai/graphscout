@@ -22,10 +22,10 @@ ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "answer": {"type": "string"},
-        "cited_pids": {"type": "array", "items": {"type": "string"}},
+        "cited_chunk_ids": {"type": "array", "items": {"type": "string"}},
         "sufficient": {"type": "boolean"},
     },
-    "required": ["answer", "cited_pids", "sufficient"],
+    "required": ["answer", "cited_chunk_ids", "sufficient"],
     "additionalProperties": False,
 }
 
@@ -33,7 +33,7 @@ ANSWER_SCHEMA: dict[str, Any] = {
 @dataclass(frozen=True)
 class AnswerOutput:
     answer: str
-    cited_pids: list[str]
+    cited_chunk_ids: list[str]
     sufficient: bool
 
 
@@ -70,10 +70,10 @@ def parse_answer(text: str) -> AnswerOutput:
     """Parse the schema-constrained JSON answer. Empty/refused text yields an insufficient
     answer rather than raising, so one bad row never kills a batch eval."""
     if not text.strip():
-        return AnswerOutput(answer="", cited_pids=[], sufficient=False)
+        return AnswerOutput(answer="", cited_chunk_ids=[], sufficient=False)
     data = json.loads(text)
     return AnswerOutput(
         answer=str(data.get("answer", "")),
-        cited_pids=[str(p) for p in data.get("cited_pids", [])],
+        cited_chunk_ids=[str(c) for c in data.get("cited_chunk_ids", [])],
         sufficient=bool(data.get("sufficient", False)),
     )

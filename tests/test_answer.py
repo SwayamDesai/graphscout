@@ -16,9 +16,9 @@ def test_format_context_tags_chunk_ids() -> None:
 
 
 def test_parse_answer_valid_json() -> None:
-    out = parse_answer('{"answer": "Paris", "cited_pids": ["p1"], "sufficient": true}')
+    out = parse_answer('{"answer": "Paris", "cited_chunk_ids": ["c1:0"], "sufficient": true}')
     assert out.answer == "Paris"
-    assert out.cited_pids == ["p1"]
+    assert out.cited_chunk_ids == ["c1:0"]
     assert out.sufficient is True
 
 
@@ -27,4 +27,4 @@ def test_parse_answer_empty_is_insufficient() -> None:
     out = parse_answer("")
     assert out.answer == ""
     assert out.sufficient is False
-    assert out.cited_pids == []
+    assert out.cited_chunk_ids == []
