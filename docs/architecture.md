@@ -23,8 +23,9 @@ MuSiQue pool ─► corpus build (60k paras,  Question
                                           Answer + evidence trail
                                              │
 Eval harness ────────────────────────────────┘
-  3 arms × {recall@k, EM/F1, hop coverage, faithfulness (judge), $/q, latency}
-  bootstrap CIs · versioned runs · calibrated judge · CI regression gate
+  fixed-context arms: recall@k, all-support@k, EM/F1, $/q, latency
+  agentic arm: evidence coverage, final-citation coverage, grounded/finished rate, EM/F1, $/q
+  bootstrap CIs · versioned runs · judge scaffold · CI prompt-regression gate
 Observability: Langfuse traces on every request (spans, tokens, cost per step)
 ```
 
@@ -36,8 +37,10 @@ Observability: Langfuse traces on every request (spans, tokens, cost per step)
 | 2 graph | hybrid + RRF + rerank + graph | single-shot | value of better retrieval |
 | 3 agentic | agent routes across all tools | iterative + verified | value of orchestration |
 
-**Fair-comparison protocol:** identical corpus, identical answer model per comparison run,
-identical final-context token budget, identical eval set. Enforced in config.
+**Fair-comparison protocol:** fixed-context arms share the same corpus, answer model, eval split,
+and top-k context budget. The agentic arm is intentionally a different execution model: it may
+gather evidence over multiple tool calls, so it is reported with `evidence_*` and `cited_*`
+metrics instead of being presented as recall@k.
 
 ## Decision register
 
@@ -47,11 +50,12 @@ Full rationale per decision in `docs/decisions/`. Summary:
 - **Eval sets:** 150 dev-eval / 100 frozen test / 30 CI smoke / 10 dev slice — stratified, seeded, manifest-versioned
 - **Chunking:** paragraph-aligned + title/section prefix + small-to-big; size ablated (256/400/512)
 - **Retrieval:** dense (bge-small, HNSW) + BM25, RRF k=60, bge-reranker top-50→8
-- **Graph:** closed schema (5 entity types, ~15 relations) defined before extraction; Haiku batch
-  extraction with 10-paragraph packing; entity resolution (normalized/alias/embedding-fallback);
-  Leiden communities with generated summaries
-- **Judge:** reference-based rubric, structured outputs, calibrated vs 50 human labels
-  (Cohen's κ), position-bias controlled, prompt-hash guarded
+- **Graph:** closed schema (5 entity types, ~15 relations) defined before extraction; benchmark
+  graph scopes use neutral hash sampling independent of eval labels; Haiku batch extraction with
+  10-paragraph packing; entity resolution (normalized/alias/embedding-fallback); Leiden
+  communities with generated summaries
+- **Judge:** reference-based rubric, structured outputs, human-label calibration path
+  (Cohen's κ), position-bias check, prompt-hash guarded
 - **Model tiering:** Haiku (extraction) / Sonnet (dev runs, judge) / Opus (one headline run)
 - **Everything versioned:** run registry records git SHA, config hash, prompt hashes, model IDs,
   and dataset version on every run — enough provenance to replay it (a `reproduce-eval`
@@ -81,7 +85,8 @@ before any batch; live cost tracking in Langfuse.
 6. Neo4j RAM on laptop → heap capped at 2G in compose
 7. Apple-Silicon embedding quirks → MPS→CPU fallback, configurable batch size
 8. Near-duplicate paragraphs inflating recall → minhash dedup at corpus build
-9. Unfair arm comparison → context-parity rule enforced in config
+9. Unfair arm comparison → fixed-context recall and agent gathered/cited evidence reported separately;
+   graph builds record whether scope was neutral or legacy gold-first
 10. Irreproducibility → seeds + manifests everywhere
 
 ## Phases

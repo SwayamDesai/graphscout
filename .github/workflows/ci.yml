@@ -24,6 +24,6 @@ jobs:
       - name: Unit tests
         run: uv run pytest
 
-# eval-gate.yml (the LLM regression gate) is added in Phase 5, once the harness
-# and judge exist: 30-question smoke eval via the Batches API, scores compared
-# to the stored baseline with a tolerance band, results posted as a PR comment.
+# The prompt-drift + LLM regression gate lives in eval-gate.yml: prompt-drift runs free on
+# every PR (file hashes only); the paid ci_smoke eval-vs-baseline gate is opt-in (dispatch /
+# label), so spend stays deliberate.

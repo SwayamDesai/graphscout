@@ -8,8 +8,6 @@ license = { file = "LICENSE" }
 authors = [{ name = "Swayam Desai", email = "desaiswayam71@gmail.com" }]
 dependencies = [
     "anthropic>=0.90",
-    "fastapi>=0.115",
-    "uvicorn>=0.34",
     "pydantic>=2.10",
     "pydantic-settings>=2.7",
     "pyyaml>=6.0",
@@ -22,11 +20,14 @@ dependencies = [
     "langfuse>=2.57,<3",          # observability (self-host or cloud free tier)
     "python-dotenv>=1.0",         # load .env into the environment (Anthropic SDK reads it)
     "tqdm>=4.67",
+    # --- Phase 4: knowledge graph ---
+    "neo4j>=5.26",                # Neo4j Python driver; Leiden runs server-side via GDS
 ]
 
-# Phase 4 will add: neo4j, python-igraph (Leiden). We install real deps rather
-# than deferring, so CI genuinely typechecks and tests the ingestion code —
-# correct CI coverage beats shaving a cached ~30s off the install.
+# Leiden runs inside Neo4j via the Graph Data Science plugin (server-side), so no
+# python-igraph client dependency is needed. We install real deps rather than deferring,
+# so CI genuinely typechecks and tests the graph code — correct CI coverage beats shaving
+# a cached ~30s off the install.
 [dependency-groups]
 dev = [
     "ruff>=0.9",

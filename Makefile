@@ -1,4 +1,4 @@
-.PHONY: help up down install lint typecheck test fmt check ingest retrieval-eval eval demo serve
+.PHONY: help up down install lint typecheck test fmt check ingest retrieval-eval eval demo serve graph-estimate graph-extract graph-build graph-summarize
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -28,6 +28,9 @@ fmt: ## Auto-format
 
 check: lint typecheck test ## Everything CI runs
 
+prompt-check: ## Fail if a prompt changed without refreshing its baseline manifest (free)
+	uv run python -m graphscout.evals.regression --check-prompts
+
 ingest: ## Build corpus + indexes (Phase 1)
 	uv run python -m graphscout.ingestion.run
 
@@ -41,5 +44,14 @@ eval: ## Eval harness — estimate only (add ARGS="--yes" to spend). e.g. make e
 demo: up ## 30-second demo — free retrieval-only run on the tiny dev slice
 	uv run python -m graphscout.evals.harness --arm baseline --split dev_slice --retrieval-only
 
-serve: ## Run the FastAPI app (Phase 5)
-	uv run uvicorn graphscout.api.app:app --reload
+graph-estimate: ## Phase 4: project extraction cost and stop (FREE — the paid boundary)
+	uv run python -m graphscout.graph.build estimate
+
+graph-extract: ## Phase 4: run Haiku entity/relation extraction (PAID — add ARGS="--yes")
+	uv run python -m graphscout.graph.build extract $(ARGS)
+
+graph-build: ## Phase 4: resolve + load to Neo4j + Leiden communities (FREE, after extraction)
+	uv run python -m graphscout.graph.build graph
+
+graph-summarize: ## Phase 4: community summaries (PAID — add ARGS="--yes")
+	uv run python -m graphscout.graph.build summarize $(ARGS)
