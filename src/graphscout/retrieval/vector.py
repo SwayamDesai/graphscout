@@ -7,9 +7,10 @@ per-connection to trade recall for latency.
 
 from __future__ import annotations
 
+from typing import Any, Protocol
+
 import psycopg
 
-from graphscout.ingestion.embedder import Embedder
 from graphscout.retrieval.base import ScoredChunk
 
 _SQL = """
@@ -20,8 +21,17 @@ LIMIT %s
 """
 
 
+class QueryEmbedder(Protocol):
+    """Just the query-encoding surface DenseRetriever needs — so a lock-guarded wrapper can be
+    injected for thread-safe concurrent retrieval without depending on the concrete Embedder."""
+
+    def encode_query(self, query: str) -> Any: ...
+
+
 class DenseRetriever:
-    def __init__(self, conn: psycopg.Connection, embedder: Embedder, ef_search: int = 100) -> None:
+    def __init__(
+        self, conn: psycopg.Connection, embedder: QueryEmbedder, ef_search: int = 100
+    ) -> None:
         self._conn = conn
         self._embedder = embedder
         # SET does not accept bind parameters; int() makes the interpolation injection-safe.
