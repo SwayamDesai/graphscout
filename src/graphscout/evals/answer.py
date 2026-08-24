@@ -71,7 +71,14 @@ def parse_answer(text: str) -> AnswerOutput:
     answer rather than raising, so one bad row never kills a batch eval."""
     if not text.strip():
         return AnswerOutput(answer="", cited_chunk_ids=[], sufficient=False)
-    data = json.loads(text)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        # A response truncated at max_tokens is partial/invalid JSON; score it insufficient
+        # rather than crash the whole batch eval on one bad row (matches the extraction parser).
+        return AnswerOutput(answer="", cited_chunk_ids=[], sufficient=False)
+    if not isinstance(data, dict):
+        return AnswerOutput(answer="", cited_chunk_ids=[], sufficient=False)
     return AnswerOutput(
         answer=str(data.get("answer", "")),
         cited_chunk_ids=[str(c) for c in data.get("cited_chunk_ids", [])],

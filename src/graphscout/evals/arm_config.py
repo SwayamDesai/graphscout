@@ -15,9 +15,11 @@ import psycopg
 import yaml
 
 from graphscout.config import settings
+from graphscout.graph import neo4j_loader
 from graphscout.ingestion.embedder import Embedder
 from graphscout.retrieval import (
     DenseRetriever,
+    GraphExpandRetriever,
     HybridRetriever,
     LexicalRetriever,
     Reranker,
@@ -53,12 +55,20 @@ def retrieval_params(cfg: dict[str, Any]) -> tuple[list[str], int, int]:
 
 def build_retriever(cfg: dict[str, Any], conn: psycopg.Connection, embedder: Embedder) -> Retriever:
     """Construct the arm's retriever from its config.retrieval.pipeline."""
-    pipeline, first_stage_k, _ = retrieval_params(cfg)
+    pipeline, first_stage_k, k = retrieval_params(cfg)
     stages = set(pipeline)
     dense = DenseRetriever(conn, embedder)
     if stages <= {"dense"}:
         return dense
     lexical = LexicalRetriever(conn)
     reranker = Reranker(settings.rerank_model) if "rerank" in stages else None
-    # 'graph_expand' (Phase 4) is not a retrieval stage yet; ignored until the graph exists.
+    if "graph_expand" in stages:
+        # Arm 2's real graph step: fuse -> walk one hop in Neo4j -> reserve graph slots in the
+        # scored top-k. Opens its own Neo4j driver; the harness closes it after retrieval.
+        driver = neo4j_loader.connect(
+            settings.neo4j_uri, settings.neo4j_user, settings.neo4j_password
+        )
+        return GraphExpandRetriever(
+            dense, lexical, reranker, driver, conn, first_stage_k=first_stage_k, final_k=k
+        )
     return HybridRetriever(dense, lexical, reranker, first_stage_k=first_stage_k)

@@ -28,3 +28,12 @@ def test_parse_answer_empty_is_insufficient() -> None:
     assert out.answer == ""
     assert out.sufficient is False
     assert out.cited_chunk_ids == []
+
+
+def test_parse_answer_malformed_json_is_insufficient_not_raised() -> None:
+    # A response truncated at max_tokens is partial JSON; one bad row must not crash the eval.
+    truncated = '{"answer": "Robert Zeme'
+    out = parse_answer(truncated)
+    assert out.answer == "" and out.cited_chunk_ids == [] and out.sufficient is False
+    # non-object top-level JSON is also handled
+    assert parse_answer("[1, 2, 3]").sufficient is False

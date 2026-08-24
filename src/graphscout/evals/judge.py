@@ -21,7 +21,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from graphscout.config import settings
-from graphscout.llm.client import LLMClient, LLMRequest
+from graphscout.llm.client import LLMClient, LLMRequest, LLMResult
+from graphscout.observability.tracing import span
 from graphscout.prompt_loader import load_prompt
 
 DIMENSIONS = ("correctness", "faithfulness", "completeness", "citation_accuracy")
@@ -105,12 +106,15 @@ class Judge:
         )
 
     def score(self, items: Sequence[JudgeItem]) -> dict[str, JudgeScore]:
-        results = self._client.batch_complete([self._request(i) for i in items])
+        with span("judge_score", n=len(items), model=self._model, rubric=self.rubric_hash):
+            results = self._client.batch_complete([self._request(i) for i in items])
         scores: dict[str, JudgeScore] = {}
+        skipped = 0
         for qid, res in results.items():
-            if res.refused or not res.text:
+            data = _safe_json(res.text) if not res.refused else None
+            if data is None:
+                skipped += 1  # refused or truncated/malformed — skip the row, never the batch
                 continue
-            data = json.loads(res.text)
             scores[qid] = JudgeScore(
                 correctness=data["correctness"],
                 faithfulness=data["faithfulness"],
@@ -120,6 +124,8 @@ class Judge:
                 judge_model=self._model,
                 rubric_hash=self.rubric_hash,
             )
+        if skipped:
+            print(f"[judge] {skipped}/{len(items)} responses unusable (refused/malformed).")
         return scores
 
     # --- pairwise comparison (position-bias controlled) ----------------------------
@@ -169,13 +175,27 @@ class Judge:
         out: dict[str, tuple[str, str]] = {}
         for q, *_ in items:
             swap_id = f"{q}::swap"
-            ab = json.loads(fwd[q].text)["verdict"] if q in fwd and fwd[q].text else "tie"
-            # Guard on non-empty text (not just key presence): a refused swap has empty text,
-            # and json.loads("") would raise — mirror the AB branch's guard.
-            ba = (
-                json.loads(rev[swap_id].text)["verdict"]
-                if rev.get(swap_id) and rev[swap_id].text
-                else "tie"
-            )
-            out[q] = (ab, ba)
+            out[q] = (_verdict(fwd.get(q)), _verdict(rev.get(swap_id)))
         return out
+
+
+def _safe_json(text: str) -> dict[str, Any] | None:
+    """Parse a judge response defensively: truncated/malformed JSON (or a non-object) skips the
+    row instead of killing the whole scoring batch — same convention as parse_answer/
+    parse_extraction."""
+    if not text.strip():
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _verdict(res: LLMResult | None) -> str:
+    """A pairwise verdict, or 'tie' when the response is missing/refused/malformed — a neutral
+    default that never counts toward either side."""
+    if res is None or res.refused:
+        return "tie"
+    data = _safe_json(res.text)
+    return str(data["verdict"]) if data and "verdict" in data else "tie"

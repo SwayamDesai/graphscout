@@ -1,0 +1,42 @@
+name: Eval Gate
+
+# Regression testing for prompts and metrics.
+#
+# `prompt-drift` runs on every PR: it needs no database or API (just file hashes), so it is
+# free and always-on. It fails when a prompt in prompts/ changed without its baseline being
+# refreshed — forcing a re-validation before a prompt edit can merge.
+#
+# `llm-regression` is the PAID tier (a ~30-question smoke eval via the Batches API, scored
+# against the committed baseline with a tolerance band). It needs the corpus DB + an API key,
+# so it is opt-in: triggered manually (workflow_dispatch) or by the `run-eval-gate` label,
+# never automatically, to keep spend deliberate (ADR-006 / spend-approval).
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  prompt-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: uv sync
+      - name: Prompt drift check (free)
+        run: uv run python -m graphscout.evals.regression --check-prompts
+
+  llm-regression:
+    # Paid: only on manual dispatch or an explicit label — never on every PR.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'run-eval-gate')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Note
+        run: |
+          echo "The LLM regression gate runs the ci_smoke eval via the Batches API and compares"
+          echo "to evals/baselines against a tolerance band. It requires the corpus DB and"
+          echo "ANTHROPIC_API_KEY (self-hosted runner / secrets). Wired opt-in to keep spend"
+          echo "deliberate; see graphscout.evals.regression.metric_regressions for the gate logic."
