@@ -73,7 +73,11 @@ docs/             architecture.md · decisions/ (ADRs) · ai_interview_notes.md
 - [x] Phase 0 — scaffolding, standards, CI, ADRs
 - [x] Phase 1 — full-article corpus (~3.9k articles → 30k chunks), hybrid pgvector index, Langfuse wrapper
 - [x] Phase 2 — retrieval stack, eval harness, cost-aware LLM client, retrieval ablation *(answer-generation runs pending API key)*
-- [ ] Phase 3 — LLM-as-judge + human calibration study
-- [ ] Phase 4 — knowledge graph (closed schema, entity resolution, communities)
-- [ ] Phase 5 — agentic orchestrator + CI regression gate
+- [x] Phase 3 — LLM-as-judge *(implemented; human calibration study pending)*
+- [x] Phase 4 — knowledge graph (closed schema, entity resolution, Leiden communities)
+- [x] Phase 5 — agentic orchestrator + CI regression gate *(implemented; scored arm comparison pending API budget)*
 - [ ] Phase 6 — failure taxonomy, cost report, demo UI, Pinecone adapter
+
+139 unit tests pass (7 skipped: Neo4j/pgvector integration, run with the containers up).
+"Implemented" above means the code and its tests exist; where a phase needs paid LLM runs to
+produce numbers, that is called out rather than implied.
