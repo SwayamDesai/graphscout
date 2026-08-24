@@ -12,6 +12,7 @@ support the param, adaptive when explicitly requested; omitted on models without
 
 from __future__ import annotations
 
+import random
 import sys
 import time
 from dataclasses import dataclass, field
@@ -21,7 +22,16 @@ from typing import Any, cast
 from graphscout.llm.cache import DiskCache
 from graphscout.llm.pricing import estimate_cost
 
+# Batches expire server-side at 24h; anything past that is a hang, not a slow batch. We poll
+# generously but bounded, so a stuck batch raises (recoverably) instead of spinning forever.
+_MAX_BATCH_POLL_SECONDS = 24 * 3600
+_SUBMIT_ATTEMPTS = 4  # batches.create occasionally fails on a transient connection/SSL error
+
 _ADAPTIVE_MODELS = {"claude-sonnet-5", "claude-opus-4-8", "claude-opus-4-7"}
+
+# Batches expire server-side at 24h; polling past that is a hang, not patience.
+_MAX_BATCH_POLL_SECONDS = 25 * 3600
+_SUBMIT_ATTEMPTS = 4  # large-payload submissions hit intermittent TLS resets; retry with backoff
 
 
 def _thinking_param(model: str, enabled: bool) -> dict[str, str] | None:
@@ -57,6 +67,27 @@ class LLMRequest:
     thinking: bool = False
     cache_system: bool = False  # cache the (stable) system prefix — e.g. the judge rubric
     metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ToolUseBlock:
+    id: str
+    name: str
+    input: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class AgentTurn:
+    """One assistant turn of a tool-use loop. `content` is the raw assistant content blocks,
+    echoed verbatim into the next request so the tool_use/tool_result pairing stays valid."""
+
+    content: list[dict[str, Any]]
+    text: str
+    tool_uses: list[ToolUseBlock]
+    stop_reason: str | None
+    input_tokens: int
+    output_tokens: int
+    cached: bool
 
 
 class LLMClient:
@@ -130,6 +161,106 @@ class LLMClient:
             total += estimate_cost(model, in_tok, assumed_output_tokens, batch=batch)
         return total
 
+    def uncached_count(self, requests: list[LLMRequest]) -> int:
+        """How many requests would actually be billed (cache misses). Lets a free stage assert
+        that everything it needs is already cached before running, so it never spends."""
+        return sum(
+            1
+            for req in requests
+            if self._cache.get(self._cache_key(req, req.model or self._default_model)) is None
+        )
+
+    # --- cache read/write by request (used to repair a cached truncated response) ----
+    def cached(self, req: LLMRequest) -> LLMResult | None:
+        """The cached result for this request, or None. Read-only, never spends."""
+        model = req.model or self._default_model
+        hit = self._cache.get(self._cache_key(req, model))
+        return LLMResult(**hit, cached=True) if hit is not None else None
+
+    def store(self, req: LLMRequest, result: LLMResult) -> None:
+        """Write `result` under `req`'s cache key. This is how a pack truncated at one
+        max_tokens is repaired by a call issued at a higher max_tokens: the good response is
+        stored under the *original* request's key so the normal (unchanged) build path serves
+        it. Overwrites any existing entry for that key."""
+        model = req.model or self._default_model
+        self._cache.put(self._cache_key(req, model), _result_to_cache(result))
+
+    # --- tool-use turn (the agent loop) --------------------------------------------
+    def _agent_cache_key(
+        self,
+        model: str,
+        system: str | None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_tokens: int,
+        tool_choice: dict[str, Any] | None,
+    ) -> str:
+        # Full history + tool schemas are in the key, so a turn is served from cache only when
+        # the entire conversation prefix and the tool set match — deterministic replay of a
+        # completed agent run costs nothing, and any prompt/tool/schema edit is a clean miss.
+        # tool_choice enters the key only when set, so pre-existing cached turns (keyed before
+        # the field existed) still replay for the common unforced case.
+        payload: dict[str, Any] = {
+            "kind": "agent_turn",
+            "model": model,
+            "system": system,
+            "messages": messages,
+            "tools": tools,
+            "max_tokens": max_tokens,
+        }
+        if tool_choice is not None:
+            payload["tool_choice"] = tool_choice
+        return DiskCache.key(payload)
+
+    def agent_turn(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        system: str | None = None,
+        model: str | None = None,
+        max_tokens: int = 1024,
+        tool_choice: dict[str, Any] | None = None,
+        use_cache: bool = True,
+    ) -> AgentTurn:
+        """One cache-aware tool-use turn. Returns the assistant's content (text + any tool_use
+        calls) for the loop to act on. Thinking is disabled for predictable cost/determinism
+        (the model still reasons in text before calling a tool). No sampling params are sent —
+        the current models (Sonnet 5 / Opus 4.8) reject `temperature`/`top_p`/`top_k` with a
+        400; determinism comes from thinking-disabled + the disk cache instead. `tool_choice`
+        lets the loop force a specific tool (e.g. `finish` on the final iteration)."""
+        model = model or self._default_model
+        key = self._agent_cache_key(model, system, messages, tools, max_tokens, tool_choice)
+        if use_cache and (hit := self._cache.get(key)) is not None:
+            return _agent_turn_from_cache(hit)
+
+        # Prompt caching for the live loop: without it, every turn re-sends the whole growing
+        # prefix (tools + system + prior turns) at full input price. A breakpoint on `system`
+        # caches the tools+system prefix — byte-identical across every turn of every question, so
+        # it reads at ~0.1x after the first hit; a moving breakpoint on the last message caches
+        # the conversation prefix within a question's loop. Both ride on params only (added
+        # below), never on the disk-cache key (`_agent_cache_key` hashes the raw system/messages),
+        # so replay determinism is unaffected.
+        params: dict[str, Any] = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "messages": _cache_last_message(messages),
+            "tools": tools,
+        }
+        if system:
+            params["system"] = [
+                {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
+            ]
+        if tool_choice is not None:
+            params["tool_choice"] = tool_choice
+        thinking = _thinking_param(model, False)
+        if thinking:
+            params["thinking"] = thinking
+        msg = self._client.messages.create(**params)
+        turn = _parse_agent_turn(msg)
+        self._cache.put(key, _agent_turn_to_cache(turn))
+        return turn
+
     # --- single cached call --------------------------------------------------------
     def complete(self, req: LLMRequest, *, use_cache: bool = True) -> LLMResult:
         model = req.model or self._default_model
@@ -143,6 +274,29 @@ class LLMClient:
         return result
 
     # --- batch submission ----------------------------------------------------------
+    def _submit_with_retry(self, batch_requests: list[Any]) -> Any:
+        """Create the batch, retrying connection-level failures with exponential backoff.
+        Motivated by a real intermittent TLS reset ('bad record mac') on large submissions that
+        previously forced manual sub-batching. Only connection errors are retried — a 4xx is a
+        request bug and must surface immediately. Submission is atomic server-side: a failed
+        create never bills, so retrying cannot double-spend."""
+        import anthropic
+
+        for attempt in range(1, _SUBMIT_ATTEMPTS + 1):
+            try:
+                return self._client.messages.batches.create(requests=batch_requests)
+            except anthropic.APIConnectionError:
+                if attempt == _SUBMIT_ATTEMPTS:
+                    raise
+                delay = 2**attempt + random.uniform(0, 1)
+                print(
+                    f"[batch] connection error on submit (attempt {attempt}/{_SUBMIT_ATTEMPTS}); "
+                    f"retrying in {delay:.0f}s",
+                    file=sys.stderr,
+                )
+                time.sleep(delay)
+        raise AssertionError("unreachable")
+
     def batch_complete(
         self, requests: list[LLMRequest], *, poll_seconds: int = 20
     ) -> dict[str, LLMResult]:
@@ -165,19 +319,27 @@ class LLMClient:
         if not pending:
             return out
 
-        batch = self._client.messages.batches.create(
-            requests=[
-                Request(
-                    custom_id=req.custom_id,
-                    params=cast(
-                        MessageCreateParamsNonStreaming,
-                        self._build_params(req, req.model or self._default_model),
-                    ),
-                )
-                for req in pending
-            ]
-        )
+        batch_requests = [
+            Request(
+                custom_id=req.custom_id,
+                params=cast(
+                    MessageCreateParamsNonStreaming,
+                    self._build_params(req, req.model or self._default_model),
+                ),
+            )
+            for req in pending
+        ]
+        batch = self._submit_with_retry(batch_requests)
+        # Bounded poll: batches expire server-side at 24h, so anything past that is a hang, not
+        # a slow batch. On timeout we surface the batch id — results stay retrievable for 29
+        # days, so the run is recoverable without resubmitting (and re-billing) the misses.
+        deadline = time.monotonic() + _MAX_BATCH_POLL_SECONDS
         while self._client.messages.batches.retrieve(batch.id).processing_status != "ended":
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    f"batch {batch.id} did not end within {_MAX_BATCH_POLL_SECONDS}s; "
+                    "results remain retrievable by id for 29 days — do not resubmit blindly."
+                )
             time.sleep(poll_seconds)
 
         model_by_id = {req.custom_id: (req.model or self._default_model) for req in pending}
@@ -222,3 +384,75 @@ def _result_to_cache(r: LLMResult) -> dict[str, Any]:
         "stop_reason": r.stop_reason,
         "request_id": r.request_id,
     }
+
+
+_EPHEMERAL = {"type": "ephemeral"}
+
+
+def _cache_last_message(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copy `messages` with a cache_control breakpoint on the last message's last content block,
+    so each turn reads the prior conversation from cache instead of re-billing it. Copies are
+    shallow-but-sufficient (the mutated message and its block list are fresh), so the caller's
+    original message list — and the disk-cache key derived from it — is untouched. A string
+    content is promoted to a text block, since cache_control attaches to blocks, not strings."""
+    if not messages:
+        return messages
+    out = list(messages)
+    last = dict(out[-1])
+    content = last["content"]
+    if isinstance(content, str):
+        last["content"] = [{"type": "text", "text": content, "cache_control": _EPHEMERAL}]
+    else:
+        blocks = [dict(b) for b in content]
+        blocks[-1] = {**blocks[-1], "cache_control": _EPHEMERAL}
+        last["content"] = blocks
+    out[-1] = last
+    return out
+
+
+def _parse_agent_turn(msg: Any) -> AgentTurn:
+    content: list[dict[str, Any]] = []
+    text_parts: list[str] = []
+    tool_uses: list[ToolUseBlock] = []
+    for block in msg.content:
+        if block.type == "text":
+            text_parts.append(block.text)
+            content.append({"type": "text", "text": block.text})
+        elif block.type == "tool_use":
+            tool_input = dict(block.input)
+            tool_uses.append(ToolUseBlock(id=block.id, name=block.name, input=tool_input))
+            content.append(
+                {"type": "tool_use", "id": block.id, "name": block.name, "input": tool_input}
+            )
+    return AgentTurn(
+        content=content,
+        text="".join(text_parts),
+        tool_uses=tool_uses,
+        stop_reason=msg.stop_reason,
+        input_tokens=int(msg.usage.input_tokens),
+        output_tokens=int(msg.usage.output_tokens),
+        cached=False,
+    )
+
+
+def _agent_turn_to_cache(t: AgentTurn) -> dict[str, Any]:
+    return {
+        "content": t.content,
+        "text": t.text,
+        "tool_uses": [{"id": u.id, "name": u.name, "input": u.input} for u in t.tool_uses],
+        "stop_reason": t.stop_reason,
+        "input_tokens": t.input_tokens,
+        "output_tokens": t.output_tokens,
+    }
+
+
+def _agent_turn_from_cache(d: dict[str, Any]) -> AgentTurn:
+    return AgentTurn(
+        content=d["content"],
+        text=d["text"],
+        tool_uses=[ToolUseBlock(u["id"], u["name"], u["input"]) for u in d["tool_uses"]],
+        stop_reason=d["stop_reason"],
+        input_tokens=d["input_tokens"],
+        output_tokens=d["output_tokens"],
+        cached=True,
+    )

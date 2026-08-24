@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +32,19 @@ class DiskCache:
         path = self._path(key)
         if not path.exists():
             return None
-        return json.loads(path.read_text())  # type: ignore[no-any-return]
+        try:
+            return json.loads(path.read_text())  # type: ignore[no-any-return]
+        except json.JSONDecodeError:
+            # A truncated entry (crash mid-write before puts were atomic) must not poison the
+            # key forever: drop it and report a miss — the caller re-fetches and re-caches.
+            path.unlink(missing_ok=True)
+            return None
 
     def put(self, key: str, value: dict[str, Any]) -> None:
-        self._path(key).write_text(json.dumps(value, ensure_ascii=False))
+        # Atomic write: the cache is the ledger for real API spend, so a crash mid-write must
+        # never leave a half-written entry. Write to a temp file in the same directory, then
+        # os.replace (atomic on POSIX) — readers see the old state or the new, never partial.
+        path = self._path(key)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(value, ensure_ascii=False))
+        os.replace(tmp, path)
